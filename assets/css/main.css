@@ -1,0 +1,149 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Sistema "imprenta": papel, tinta, dos colores de registro (rojo + cobalto)
+   y una capa de anotaciones a mano alzada encima.
+   ───────────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body {
+    @apply bg-paper text-ink font-body antialiased;
+    background-image:
+      radial-gradient(rgba(17, 17, 17, 0.04) 1px, transparent 1px),
+      radial-gradient(rgba(120, 90, 40, 0.035) 1px, transparent 1px);
+    background-size: 3px 3px, 9px 9px;
+    background-position: 0 0, 2px 4px;
+  }
+  ::selection { @apply bg-editorial text-paper; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-cobalt; }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+}
+
+@layer components {
+  /* Reglas de diario */
+  .rule-double { border-top: 5px double theme('colors.ink.DEFAULT'); }
+  .rule-double-b { border-bottom: 5px double theme('colors.ink.DEFAULT'); }
+
+  /* Barras de registro de dos tintas (rojo / cobalto) */
+  .registration-bar {
+    height: 6px;
+    background: linear-gradient(90deg, theme('colors.editorial.DEFAULT') 0 50%, theme('colors.cobalt.DEFAULT') 50% 100%);
+  }
+
+  .headline { @apply font-headline uppercase leading-[0.92]; letter-spacing: 0.005em; }
+
+  /* Titular de portada: en escritorio ocupa exactamente una línea a todo el ancho */
+  .front-headline { font-size: clamp(2.6rem, 11vw, 5rem); }
+  @media (min-width: 1024px) {
+    .front-headline { white-space: nowrap; font-size: min(calc((100vw - 5.5rem) / 13.9), 86px); }
+  }
+  .script-note { @apply font-script text-2xl text-editorial leading-none; }
+  .drop-cap::first-letter {
+    @apply float-left mr-2 mt-1 font-masthead text-[4.2rem] font-black leading-[0.8] text-editorial;
+  }
+
+  .btn-press {
+    @apply inline-flex items-center gap-2 border-2 border-ink bg-ink px-4 py-2 font-headline text-base uppercase tracking-wider text-paper shadow-print-sm transition-[transform,box-shadow,background-color] hover:bg-editorial active:translate-x-[3px] active:translate-y-[3px] active:shadow-none;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 border-2 border-ink bg-paper px-4 py-2 font-headline text-base uppercase tracking-wider shadow-print-sm transition-[transform,box-shadow] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none;
+  }
+  .read-more {
+    @apply inline-flex items-center gap-3 font-masthead text-sm font-bold uppercase tracking-wide hover:text-editorial;
+  }
+
+  /* ── Ventana-recorte (chrome de app pegado en el diario) ─────────────── */
+  .clip-window { @apply relative border-2 border-ink bg-paper shadow-stack; }
+  .clip-window__bar { @apply flex items-center justify-between gap-2 border-b-2 border-ink bg-paper-dark px-2 py-1; }
+
+  /* ── Semitono ────────────────────────────────────────────────────────── */
+  .halftone { position: relative; overflow: hidden; isolation: isolate; }
+  .halftone img { display: block; width: 100%; height: 100%; object-fit: cover;
+    filter: grayscale(1) contrast(1.35) brightness(1.05); transition: filter .5s ease; }
+  .halftone::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background-image: radial-gradient(circle at center, rgba(17,17,17,.6) 0.9px, transparent 1.3px);
+    background-size: 4px 4px; mix-blend-mode: multiply; transition: opacity .5s ease;
+  }
+  .halftone--red::before {
+    content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: theme('colors.editorial.DEFAULT'); mix-blend-mode: screen; transition: opacity .5s ease;
+  }
+  .halftone--reveal:hover img, .halftone--reveal:focus-within img,
+  .halftone--reveal.is-revealed img { filter: none; }
+  .halftone--reveal:hover::after, .halftone--reveal:focus-within::after,
+  .halftone--reveal.is-revealed::after,
+  .halftone--reveal:hover::before, .halftone--reveal.is-revealed::before { opacity: 0; }
+
+  /* Franja de trama (clasificados) */
+  .dot-strip {
+    background-image: radial-gradient(circle, theme('colors.ink.DEFAULT') 1.1px, transparent 1.5px);
+    background-size: 5px 5px;
+  }
+  .dot-strip--red {
+    background-image: radial-gradient(circle, theme('colors.editorial.DEFAULT') 1.2px, transparent 1.6px);
+  }
+
+  /* ── Cinta adhesiva ──────────────────────────────────────────────────── */
+  .tape {
+    position: absolute; z-index: 5; width: 96px; height: 28px;
+    background: color-mix(in srgb, theme('colors.tape') 85%, transparent);
+    box-shadow: 0 1px 2px rgba(0,0,0,.15);
+    clip-path: polygon(3% 0, 97% 4%, 100% 50%, 96% 100%, 2% 96%, 0 52%);
+  }
+
+  /* ── Sello de goma ───────────────────────────────────────────────────── */
+  .rubber-stamp {
+    @apply inline-flex items-center justify-center border-[3px] border-editorial px-3 py-1 font-headline uppercase text-editorial;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.6 1.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.6 1.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .rubber-stamp--cobalt { @apply border-cobalt text-cobalt; }
+
+  /* ── Línea de corte con tijera ───────────────────────────────────────── */
+  .cut-line { border-top: 2px dashed theme('colors.ink.DEFAULT'); position: relative; }
+
+  /* ── Ticket "pull to reveal" ─────────────────────────────────────────── */
+  .ticket-stub {
+    background-image: radial-gradient(circle at 0 50%, transparent 7px, currentColor 7.5px);
+  }
+  .perforation {
+    background-image: radial-gradient(circle, theme('colors.paper.DEFAULT') 3px, transparent 3.5px);
+    background-size: 100% 14px;
+  }
+
+  /* ── Marcas de registro (esquinas de imprenta) ───────────────────────── */
+  .crop-marks { position: relative; }
+  .crop-marks::before, .crop-marks::after {
+    content: ''; position: absolute; width: 18px; height: 18px; pointer-events: none;
+    border-color: theme('colors.ink.DEFAULT');
+  }
+  .crop-marks::before { top: -10px; left: -10px; border-top: 1px solid; border-left: 1px solid; }
+  .crop-marks::after { bottom: -10px; right: -10px; border-bottom: 1px solid; border-right: 1px solid; }
+}
+
+/* ── Momento orquestado: la portada "se imprime" una sola vez ───────────── */
+@media (prefers-reduced-motion: no-preference) {
+  .print-in { animation: print-in .9s cubic-bezier(.2,.7,.2,1) both; }
+  .stamp-in { animation: stamp-in .45s cubic-bezier(.3,1.6,.5,1) both; animation-delay: var(--delay, 1s); }
+  .draw-in path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw-in .7s ease-out forwards; animation-delay: var(--delay, 1.1s); }
+
+  @keyframes print-in {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0 0 0 0); }
+  }
+  @keyframes stamp-in {
+    0% { opacity: 0; transform: scale(1.8) rotate(var(--rot, -8deg)); }
+    100% { opacity: 1; transform: scale(1) rotate(var(--rot, -8deg)); }
+  }
+  @keyframes draw-in { to { stroke-dashoffset: 0; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0s !important; }
+}

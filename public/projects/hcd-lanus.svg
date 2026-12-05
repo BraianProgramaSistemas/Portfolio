@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <rect width="800" height="500" fill="#fafafa"/>
+  <rect width="800" height="34" fill="#e5e5e5"/>
+  <circle cx="20" cy="17" r="6" fill="#ff5f57"/><circle cx="40" cy="17" r="6" fill="#febc2e"/><circle cx="60" cy="17" r="6" fill="#28c840"/>
+  <rect x="90" y="9" width="420" height="16" rx="8" fill="#fff"/>
+  <rect y="34" width="800" height="70" fill="#1F3A68"/>
+  <text x="40" y="78" font-family="Arial, sans-serif" font-weight="700" font-size="26" fill="#fff">HCD Lanús</text>
+  <rect x="40" y="130" width="720" height="60" fill="#e6ebf3"/><text x="60" y="168" font-family="Arial" font-size="20" fill="#1F3A68">Buscar ordenanza, sesión o concejal…</text><g fill="#c8d1e0"><rect x="40" y="215" width="720" height="40"/><rect x="40" y="265" width="720" height="40"/><rect x="40" y="315" width="720" height="40"/><rect x="40" y="365" width="720" height="40"/><rect x="40" y="415" width="720" height="40"/></g><g fill="#B8860B"><rect x="680" y="225" width="64" height="20"/><rect x="680" y="275" width="64" height="20"/><rect x="680" y="325" width="64" height="20"/></g>
+</svg>
