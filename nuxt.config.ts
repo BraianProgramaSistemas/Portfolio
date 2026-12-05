@@ -2,8 +2,21 @@ import { projects } from './data/portfolio'
 
 const isProd = process.env.NODE_ENV === 'production'
 
+// Build para Cloudflare Workers (`npm run build:cf` → NITRO_PRESET=cloudflare_module).
+// En Workers el limitador en memoria no se comparte entre isolates: el límite fuerte
+// lo hace una regla de Cloudflare (ver docs/DEPLOY.md).
+const isCloudflare = (process.env.NITRO_PRESET ?? '').replace(/-/g, '_').startsWith('cloudflare')
+
+// Páginas que se prerenderizan como HTML estático (no consumen CPU del Worker).
+// Se generan desde data/portfolio.ts para no desincronizarse.
+const prerenderRoutes = ['/', ...projects.map((p) => `/proyectos/${p.slug}`)]
+
 // Orígenes que pueden mostrarse dentro del iframe de "Edición Especial".
 const previewOrigins = projects.map((p) => new URL(p.url).origin)
+
+// Referencia a las opciones de Nitro, para el hook que limpia el `_headers` de Cloudflare.
+type HeaderRules = Record<string, { headers?: Record<string, string> }>
+let nitroOptions: { routeRules: unknown } | undefined
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-01',
@@ -36,13 +49,55 @@ export default defineNuxtConfig({
     // Opcional: token de solo lectura para subir el rate limit de la API de GitHub.
     githubToken: '',
     public: {
-      githubUser: 'TU_USUARIO_GITHUB',
+      githubUser: 'BraianProgramaSistemas',
+    },
+  },
+
+  nitro: {
+    prerender: {
+      routes: prerenderRoutes,
+      crawlLinks: false,
+      ignore: ['/api'],
+    },
+    // Workers: Nitro genera .output/server/wrangler.json (main + assets) a partir de
+    // wrangler.jsonc y deja .wrangler/deploy/config.json para `wrangler dev/deploy`.
+    ...(isCloudflare ? { cloudflare: { deployConfig: true, nodeCompat: true } } : {}),
+  },
+
+  hooks: {
+    'nitro:init'(nitro) {
+      nitroOptions = nitro.options
+    },
+    // Cloudflare une con coma los headers repetidos de reglas que se solapan en `_headers`
+    // ("/*" + "/"), y un HSTS duplicado es inválido. nuxt-security exporta todos los
+    // headers por página: acá sacamos de cada página los que ya pone la regla global.
+    'nuxt-security:prerenderedHeaders'() {
+      if (!isCloudflare || !nitroOptions) return
+      // nuxt-security reemplaza el objeto routeRules: hay que leerlo recién acá.
+      const nitroRouteRules = nitroOptions.routeRules as HeaderRules
+      const global = new Set(Object.keys(nitroRouteRules['/**']?.headers ?? {}).map((h) => h.toLowerCase()))
+      for (const [route, rule] of Object.entries(nitroRouteRules)) {
+        if (route === '/**' || !rule.headers) continue
+        rule.headers = Object.fromEntries(
+          Object.entries(rule.headers).filter(([h]) => !global.has(h.toLowerCase())),
+        )
+      }
     },
   },
 
   // ── Sello de Auditoría Propia ────────────────────────────────────────────
   security: {
+    // Nonce sólo para lo que se renderice por request (p. ej. un 404 en el Worker).
     nonce: true,
+    // Páginas prerenderizadas: hashes SHA-256 de scripts inline + integrity (SRI) de los
+    // externos, en <meta> y en headers. exportToPresets → `_headers` de Cloudflare.
+    ssg: {
+      meta: true,
+      hashScripts: true,
+      hashStyles: false,
+      nitroHeaders: true,
+      exportToPresets: true,
+    },
     sri: true,
     rateLimiter: false, // se activa sólo en /api/bot (ver routeRules)
     headers: {
@@ -78,6 +133,14 @@ export default defineNuxtConfig({
   },
 
   routeRules: {
+    '/': { prerender: true },
+    '/proyectos/**': { prerender: true },
+    // Las APIs corren siempre en el servidor/Worker (github se pide desde el cliente).
+    // Sin CORS: solo el propio sitio puede llamar a las APIs desde el navegador
+    // (evita que otro sitio use el bot y consuma cuota).
+    '/api/**': { prerender: false, security: { corsHandler: false } },
+    // En node es el límite real. En Workers es una defensa parcial (por isolate) hasta
+    // que exista la regla de rate limiting de Cloudflare sobre el dominio propio.
     '/api/bot': {
       security: { rateLimiter: { tokensPerInterval: 20, interval: 60_000 } },
     },

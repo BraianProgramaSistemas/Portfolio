@@ -24,15 +24,31 @@ Cloudflare hoy recomienda **Workers** (no Pages) para proyectos full-stack nuevo
 ## El riesgo de los 10 ms y cómo lo evitamos
 
 Renderizar páginas Vue en el servidor en cada visita puede pasar los 10 ms de CPU del plan gratis.
-Solución (tarea para el agente `backend`):
+Estado: **implementado** (agente `backend`, 2026-12-05).
 
-1. **Prerenderizar las páginas** (`/` y `/proyectos/*`) en el build con `routeRules: { '/**': { prerender: true } }`.
-   Se sirven como archivos estáticos: no consumen CPU del Worker.
-2. **El Worker solo atiende `/api/bot` y `/api/github`**, que son livianas.
-3. **CSP con hashes en vez de nonce** para las páginas prerenderizadas
-   (`nuxt-security` → `ssg: { hashScripts: true, hashStyles: false }`), porque un nonce necesita render por request.
-4. **Rate limiting del bot en Cloudflare** (regla del panel) en vez del limitador en memoria de `nuxt-security`,
-   que en Workers no se comparte entre instancias.
+1. **Páginas prerenderizadas.** `nuxt.config.ts` prerenderiza `/` y `/proyectos/<slug>`; la lista sale de
+   `projects` en `data/portfolio.ts` (agregar un proyecto lo agrega al build). `/api/**` tiene `prerender: false`.
+   Quedan como HTML en `.output/public` y Cloudflare los sirve como assets: no consumen CPU del Worker.
+   No es `nuxt generate`: el servidor sigue existiendo para las APIs y para URLs desconocidas (404 renderizado).
+2. **El Worker solo atiende `/api/bot`, `/api/github`** y las rutas que no son archivo (404).
+3. **CSP con hashes.** `nuxt-security` → `ssg: { hashScripts: true, hashStyles: false, meta: true, exportToPresets: true }`.
+   En el prerender calcula el SHA-256 de cada script inline y usa el `integrity` (SRI) de los externos.
+   La CSP va en dos lugares: `<meta http-equiv>` dentro del HTML y en `.output/public/_headers`, que Nitro genera
+   para Cloudflare. El `_headers` es el que vale: el `<meta>` no admite `frame-ancestors`.
+   El nonce sigue activo para lo que se renderiza por request (404 en el Worker, build node).
+   Un hook en `nuxt.config.ts` saca de cada página los headers que ya pone la regla `/*`: Cloudflare une con coma
+   los headers repetidos y un HSTS duplicado es inválido.
+4. **Rate limiting del bot.** El limitador en memoria de `nuxt-security` (20 requests/min por IP) queda activo
+   en los dos builds. En Workers es solo una defensa parcial, porque cada isolate cuenta por separado; el límite
+   fuerte es esta regla de Cloudflare. **No publicar en producción hasta crearla.** La regla requiere el dominio
+   propio en Cloudflare y no aplica a `*.workers.dev`.
+   Además, `/api/**` no envía headers CORS, así que otros sitios no pueden llamar al bot desde el navegador.
+   - Panel → dominio → **Security → WAF → Rate limiting rules → Create rule**.
+   - Nombre: `bot-rate-limit`.
+   - Expresión: `(http.request.uri.path eq "/api/bot" and http.request.method eq "POST")`
+   - Contar por: IP. Umbral: **5 requests cada 10 segundos** (el plan gratis solo permite períodos de 10 s;
+     equivale a ~20-30/min, parecido al límite local).
+   - Acción: **Block**, duración 10 segundos.
 5. **Caché del feed de GitHub**: en Workers la caché en memoria es por instancia; si hace falta, enlazar un KV.
 
 Si algo de esto no alcanza, el plan Workers Paid (USD 5/mes) sube el límite de CPU.
@@ -43,7 +59,8 @@ Si algo de esto no alcanza, el plan Workers Paid (USD 5/mes) sube el límite de 
 - [ ] Crear el repo `braian-portfolio` (definir público o privado).
 - [ ] `git remote add origin <url>` y `git push -u origin main`.
 - [ ] Proteger `main`: cambios por pull request, con el check de build en verde.
-- [ ] GitHub Actions: `npm ci && npm run build` en cada PR (lo arma el agente `backend`).
+- [x] GitHub Actions: `.github/workflows/ci.yml` corre `npm ci && npm run build:cf` (Node 22) en cada push a `main` y en cada PR. No despliega.
+- [ ] Al proteger `main`, marcar como requerido el check `CI / build`.
 
 ### 2. Dominio `.dev`
 - [ ] Elegir nombre (ideas: `braianbenitez.dev`, `braian-benitez.dev`, `bdbenitez.dev`) y verificar disponibilidad.
@@ -51,14 +68,28 @@ Si algo de esto no alcanza, el plan Workers Paid (USD 5/mes) sube el límite de 
 - [ ] `.dev` exige HTTPS en todos los navegadores (está en la lista de precarga HSTS): Cloudflare lo resuelve con su certificado.
 
 ### 3. Cloudflare Workers
-- [ ] Preset de Nitro: `cloudflare_module` (`NITRO_PRESET=cloudflare_module npm run build`).
-- [ ] Agregar `wrangler.toml` / `wrangler.jsonc` con el nombre del Worker y la carpeta de assets.
-- [ ] Conectar el repo de GitHub con **Workers Builds**: cada push a `main` despliega; cada PR genera una preview.
-- [ ] Variables de entorno: `NUXT_PUBLIC_GITHUB_USER`, opcional `NUXT_GITHUB_TOKEN` (solo lectura).
+- [x] Preset de Nitro: `cloudflare_module` → `npm run build:cf` (usa `cross-env`, anda en Windows).
+- [x] `wrangler.jsonc` en la raíz: nombre `braian-portfolio`, `compatibility_date`, `nodejs_compat`, `vars`.
+  En el build Nitro le suma `main` y `assets` (binding `ASSETS`, carpeta `.output/public`) y escribe
+  `.output/server/wrangler.json`; `.wrangler/deploy/config.json` hace que `wrangler dev/deploy` en la raíz usen ese archivo.
+- [x] Scripts: `npm run preview:cf` (wrangler dev local, sin login, http://localhost:8787) y `npm run deploy:cf`
+  (wrangler deploy; pide `wrangler login`). Siempre después de `npm run build:cf`.
+- [ ] Conectar el repo con **Workers Builds**: panel de Cloudflare → **Workers & Pages → Create → Import a repository**
+  → elegir GitHub y el repo `braian-portfolio` (autoriza la app de Cloudflare en GitHub).
+  - Nombre del Worker: `braian-portfolio` (tiene que coincidir con `name` de `wrangler.jsonc`).
+  - Build command: `npm run build:cf` · Deploy command: `npx wrangler deploy` · Directorio raíz: `/`.
+  - Rama de producción: `main`. Activar **builds para ramas que no son de producción**: cada PR genera una
+    preview con `npx wrangler versions upload` (es el comando por defecto).
+  - Variable de build `NODE_VERSION=22` si el build toma otra versión.
+- [ ] Variables de entorno (en runtime, el Worker las lee como `process.env`):
+  - `NUXT_PUBLIC_GITHUB_USER`: variable común, ya declarada en `wrangler.jsonc` → `vars` (cambiá el valor ahí).
+  - `NUXT_GITHUB_TOKEN` (opcional, token fine-grained de solo lectura): **secreto**, nunca en el repo.
+    Panel → Worker → Settings → Variables and Secrets → Add → tipo *Secret*, o `npx wrangler secret put NUXT_GITHUB_TOKEN`.
+  - Local: copiar `.env.example` a `.env` para `npm run dev`. En `npm run preview:cf` se usan los `vars` de `wrangler.jsonc`.
 - [ ] Asociar el dominio `.dev` al Worker (Custom Domain).
 
 ### 4. Sello de auditoría propia
-- [ ] Regla de rate limiting para `/api/bot`.
+- [ ] Regla de rate limiting para `/api/bot` (los valores exactos están en "El riesgo de los 10 ms", punto 4).
 - [ ] Pasar el sitio por securityheaders.com y Mozilla Observatory; objetivo: A+.
 - [ ] Enviar el dominio a hstspreload.org (opcional; `.dev` ya está precargado como TLD).
 
