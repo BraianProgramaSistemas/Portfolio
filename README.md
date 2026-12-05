@@ -1,5 +1,7 @@
 # Portfolio "Diario" — Braian D. Benitez
 
+Portfolio personal orientado a ofrecerme como desarrollador.
+
 Nuxt 3 + TypeScript + Tailwind. Portfolio con estética de diario impreso en 4 vistas.
 
 ```bash
