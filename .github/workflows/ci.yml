@@ -5,8 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# Solo lectura del repo: el CI no despliega ni escribe nada.
+# El deploy lo hace la integración de Git de Vercel (preview por PR, producción en main).
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -14,10 +20,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Build para Cloudflare Workers (prerender + Worker). El deploy lo hace Workers Builds.
-      - run: npm run build:cf
+      - run: npm run typecheck
+      # Mismo preset que usa Vercel: prerender de / y /proyectos/** + función para /api/**.
+      - run: npm run build:vercel
+      # Guarda contra regresiones del hook prerender:config (nuxt.config.ts): si las páginas
+      # prerenderizadas salen sin CSP en el config de Vercel, el CI falla.
+      - name: Verificar CSP en rutas prerenderizadas
+        run: |
+          node -e "const c=require('./.vercel/output/config.json');const ok=c.routes.some(r=>r.src==='^/$'&&r.headers&&r.headers['content-security-policy']);if(!ok){console.error('Falta CSP en / dentro de .vercel/output/config.json');process.exit(1)}console.log('CSP ok en /')"

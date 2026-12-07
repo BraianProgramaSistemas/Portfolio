@@ -2,28 +2,52 @@ import { projects } from './data/portfolio'
 
 const isProd = process.env.NODE_ENV === 'production'
 
-// Build para Cloudflare Workers (`npm run build:cf` → NITRO_PRESET=cloudflare_module).
-// En Workers el limitador en memoria no se comparte entre isolates: el límite fuerte
-// lo hace una regla de Cloudflare (ver docs/DEPLOY.md).
-const isCloudflare = (process.env.NITRO_PRESET ?? '').replace(/-/g, '_').startsWith('cloudflare')
+// Build para Vercel: en Vercel lo detecta solo (env VERCEL=1); en local `npm run build:vercel`
+// (NITRO_PRESET=vercel). Se usa para elegir el provider de imágenes.
+const isVercel = !!process.env.VERCEL || (process.env.NITRO_PRESET ?? '').startsWith('vercel')
 
-// Páginas que se prerenderizan como HTML estático (no consumen CPU del Worker).
+// Páginas que se prerenderizan como HTML estático (las sirve el CDN, no invocan funciones).
 // Se generan desde data/portfolio.ts para no desincronizarse.
 const prerenderRoutes = ['/', ...projects.map((p) => `/proyectos/${p.slug}`)]
 
 // Orígenes que pueden mostrarse dentro del iframe de "Edición Especial".
 const previewOrigins = projects.map((p) => new URL(p.url).origin)
 
-// Referencia a las opciones de Nitro, para el hook que limpia el `_headers` de Cloudflare.
-type HeaderRules = Record<string, { headers?: Record<string, string> }>
-let nitroOptions: { routeRules: unknown } | undefined
-
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-01',
   devtools: { enabled: false },
 
-  modules: ['@nuxtjs/tailwindcss', 'nuxt-security'],
+  modules: [
+    '@nuxtjs/tailwindcss',
+    'nuxt-security',
+    '@nuxt/image',
+    // Vercel Web Analytics y Speed Insights: plugins solo de cliente que inyectan
+    // /_vercel/insights/script.js y /_vercel/speed-insights/script.js (mismo origen).
+    // En dev cargan la versión debug desde va.vercel-scripts.com y no envían datos.
+    '@vercel/analytics',
+    '@vercel/speed-insights',
+  ],
   tailwindcss: { cssPath: '~/assets/css/main.css' },
+
+  // <NuxtImg>: en Vercel usa su optimizador (/_vercel/image, cuenta para el cupo de
+  // transformaciones); en local, ipx (/_ipx). Vercel solo acepta los anchos declarados en
+  // `images.sizes` del config.json, que @nuxt/image arma con los valores de `screens`:
+  // breakpoints de Tailwind + los anchos que usan las imágenes del sitio (x1 y x2).
+  image: {
+    provider: isVercel ? 'vercel' : 'ipx',
+    quality: 80,
+    screens: {
+      xs: 320,
+      sm: 640,
+      md: 768,
+      lg: 1024,
+      xl: 1280,
+      '2xl': 1536,
+      w400: 400,
+      w800: 800,
+      w1600: 1600,
+    },
+  },
 
   app: {
     head: {
@@ -59,38 +83,28 @@ export default defineNuxtConfig({
       crawlLinks: false,
       ignore: ['/api'],
     },
-    // Workers: Nitro genera .output/server/wrangler.json (main + assets) a partir de
-    // wrangler.jsonc y deja .wrangler/deploy/config.json para `wrangler dev/deploy`.
-    ...(isCloudflare ? { cloudflare: { deployConfig: true, nodeCompat: true } } : {}),
   },
 
   hooks: {
+    // Bug de Nitro 2.x: el prerenderer (preset `nitro-prerender`) resuelve su `publicDir` a
+    // `.output/public` aunque el build sea para otro preset. Con preset vercel, si quedó un
+    // build node previo, sirve ESE html viejo como asset estático: no pasa por el renderer,
+    // nuxt-security no captura sus headers y config.json sale sin CSP por página.
+    // Lo apuntamos al publicDir real del build (.vercel/output/static en Vercel).
     'nitro:init'(nitro) {
-      nitroOptions = nitro.options
-    },
-    // Cloudflare une con coma los headers repetidos de reglas que se solapan en `_headers`
-    // ("/*" + "/"), y un HSTS duplicado es inválido. nuxt-security exporta todos los
-    // headers por página: acá sacamos de cada página los que ya pone la regla global.
-    'nuxt-security:prerenderedHeaders'() {
-      if (!isCloudflare || !nitroOptions) return
-      // nuxt-security reemplaza el objeto routeRules: hay que leerlo recién acá.
-      const nitroRouteRules = nitroOptions.routeRules as HeaderRules
-      const global = new Set(Object.keys(nitroRouteRules['/**']?.headers ?? {}).map((h) => h.toLowerCase()))
-      for (const [route, rule] of Object.entries(nitroRouteRules)) {
-        if (route === '/**' || !rule.headers) continue
-        rule.headers = Object.fromEntries(
-          Object.entries(rule.headers).filter(([h]) => !global.has(h.toLowerCase())),
-        )
-      }
+      nitro.hooks.hook('prerender:config', (config) => {
+        config.output = { ...config.output, publicDir: nitro.options.output.publicDir }
+      })
     },
   },
 
   // ── Sello de Auditoría Propia ────────────────────────────────────────────
   security: {
-    // Nonce sólo para lo que se renderice por request (p. ej. un 404 en el Worker).
+    // Nonce sólo para lo que se renderice por request (p. ej. un 404 en la función).
     nonce: true,
     // Páginas prerenderizadas: hashes SHA-256 de scripts inline + integrity (SRI) de los
-    // externos, en <meta> y en headers. exportToPresets → `_headers` de Cloudflare.
+    // externos, en <meta> y en headers. exportToPresets → headers por ruta en routeRules,
+    // que el preset vercel vuelca a .vercel/output/config.json (ver docs/DEPLOY.md).
     ssg: {
       meta: true,
       hashScripts: true,
@@ -100,6 +114,8 @@ export default defineNuxtConfig({
     },
     sri: true,
     rateLimiter: false, // se activa sólo en /api/bot (ver routeRules)
+    // Sin CORS en ninguna ruta: el sitio no se consume desde otros orígenes.
+    corsHandler: false,
     headers: {
       crossOriginEmbedderPolicy: false,
       contentSecurityPolicy: {
@@ -135,12 +151,12 @@ export default defineNuxtConfig({
   routeRules: {
     '/': { prerender: true },
     '/proyectos/**': { prerender: true },
-    // Las APIs corren siempre en el servidor/Worker (github se pide desde el cliente).
+    // Las APIs corren siempre en la función (github se pide desde el cliente).
     // Sin CORS: solo el propio sitio puede llamar a las APIs desde el navegador
     // (evita que otro sitio use el bot y consuma cuota).
     '/api/**': { prerender: false, security: { corsHandler: false } },
-    // En node es el límite real. En Workers es una defensa parcial (por isolate) hasta
-    // que exista la regla de rate limiting de Cloudflare sobre el dominio propio.
+    // En node es el límite real. En Vercel es best-effort (memoria por instancia de la
+    // función); el límite fuerte es la regla WAF Rate Limiting (ver docs/DEPLOY.md).
     '/api/bot': {
       security: { rateLimiter: { tokensPerInterval: 20, interval: 60_000 } },
     },

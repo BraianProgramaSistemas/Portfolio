@@ -38,8 +38,8 @@ Después del deploy verificá con securityheaders.com y Mozilla Observatory.
 
 ## Deploy
 
-Plan completo y comparación Vercel vs Cloudflare en [`docs/DEPLOY.md`](docs/DEPLOY.md).
-Recomendado: Cloudflare Workers (`NITRO_PRESET=cloudflare_module`) con dominio `.dev` en Cloudflare Registrar.
+Hosting en Vercel (plan Hobby) con la integración de Git: preview por PR, producción en `main`.
+Build local equivalente: `npm run build:vercel`. Pasos, límites y regla WAF en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Trabajo con agentes
 

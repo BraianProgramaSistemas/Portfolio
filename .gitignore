@@ -9,6 +9,5 @@ dist
 # Claude Code: ajustes personales
 .claude/settings.local.json
 
-# Wrangler (estado local y redirect de config generado por Nitro)
-.wrangler
-.dev.vars
+# Vercel (CLI local y salida de `npm run build:vercel`)
+.vercel

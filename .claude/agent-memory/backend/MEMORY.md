@@ -1,0 +1,1 @@
+- [Notas de entorno](NOTAS.md) — Windows/puertos, preset vercel, bug de prerender publicDir, CSP y módulos Vercel

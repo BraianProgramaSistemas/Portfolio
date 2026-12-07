@@ -1,104 +1,143 @@
-# Plan de despliegue
+# Plan de despliegue — Vercel (Hobby)
 
-Fecha: 2026-12-05. Precios y límites cambian: verificalos al momento de comprar.
+Fecha: 2026-12-07. Precios y límites cambian: verificalos en el panel de Vercel antes de publicar.
 
-## Recomendación
+**GitHub (repo privado) → Vercel Hobby (hosting, integración de Git) → dominio `.dev` comprado afuera, DNS apuntando a Vercel.**
 
-**GitHub (código) → Cloudflare Workers (hosting) → dominio `.dev` en Cloudflare Registrar.**
+## Por qué Vercel
 
-| Criterio | Cloudflare Workers | Vercel Hobby |
-|---|---|---|
-| Plan gratis | 100.000 requests/día | 1M invocaciones/mes, 100 GB de transferencia |
-| CPU por request (gratis) | **10 ms** ⚠️ | holgado (hasta 300 s de duración) |
-| Uso comercial | permitido | Hobby es para uso personal / no comercial (verificar el texto oficial) |
-| Dominio `.dev` | Registrar al costo (~USD 12/año, sin recargo) | se compra aparte o en Vercel (precio no verificado) |
-| Seguridad | WAF, rate limiting y DNS en el mismo panel | headers propios; WAF en planes pagos |
-| Encaje con el portfolio | Ya usás Cloudflare en el Municipio: suma a la historia de "auditoría propia" | Cero configuración para Nuxt |
+- El portfolio vende el perfil profesional, no servicios: encaja en el uso personal del plan Hobby.
+- Nuxt se detecta solo (preset `vercel` de Nitro): sin archivos de config de plataforma en el repo.
+- Las funciones no tienen el techo de 10 ms de CPU de Workers gratis; el SSR de un 404 o el bot entran holgados.
+- Previews automáticas por PR y producción en `main`, con el check de CI de GitHub como compuerta de **merge** (no de deploy: Vercel despliega cada push igual; activá la protección de rama del paso 1.3).
+- Analytics, Speed Insights, optimización de imágenes y WAF con rate limiting en el mismo panel.
 
-**Por qué Cloudflare:** dominio al costo, DNS + WAF + rate limiting en el mismo lugar, uso comercial permitido
-(el portfolio busca trabajo) y es la misma plataforma que mostrás en tus proyectos.
-Cloudflare hoy recomienda **Workers** (no Pages) para proyectos full-stack nuevos.
+## Límites del plan Hobby (por mes)
 
-**Cuándo elegir Vercel:** si querés el camino más corto sin tocar configuración y no te preocupa el uso comercial del plan Hobby.
+| Recurso | Límite |
+|---|---|
+| Transferencia (Fast Data Transfer) | 100 GB |
+| Invocaciones de funciones | 1.000.000 |
+| CPU activa de funciones | 4 CPU-h |
+| Transformaciones de imagen (`/_vercel/image`) | 5.000 |
+| Web Analytics | 50.000 eventos |
+| Speed Insights | 10.000 eventos |
+| WAF Rate Limiting | 1 regla por proyecto |
 
-## El riesgo de los 10 ms y cómo lo evitamos
+**Si se excede un límite, Vercel pausa el proyecto** hasta el próximo ciclo (no cobra). Por eso:
+las páginas se prerenderizan (no invocan funciones), el bot tiene rate limit y las imágenes usan pocos anchos.
 
-Renderizar páginas Vue en el servidor en cada visita puede pasar los 10 ms de CPU del plan gratis.
-Estado: **implementado** (agente `backend`, 2026-12-05).
+## Cómo queda armado
 
-1. **Páginas prerenderizadas.** `nuxt.config.ts` prerenderiza `/` y `/proyectos/<slug>`; la lista sale de
-   `projects` en `data/portfolio.ts` (agregar un proyecto lo agrega al build). `/api/**` tiene `prerender: false`.
-   Quedan como HTML en `.output/public` y Cloudflare los sirve como assets: no consumen CPU del Worker.
-   No es `nuxt generate`: el servidor sigue existiendo para las APIs y para URLs desconocidas (404 renderizado).
-2. **El Worker solo atiende `/api/bot`, `/api/github`** y las rutas que no son archivo (404).
-3. **CSP con hashes.** `nuxt-security` → `ssg: { hashScripts: true, hashStyles: false, meta: true, exportToPresets: true }`.
-   En el prerender calcula el SHA-256 de cada script inline y usa el `integrity` (SRI) de los externos.
-   La CSP va en dos lugares: `<meta http-equiv>` dentro del HTML y en `.output/public/_headers`, que Nitro genera
-   para Cloudflare. El `_headers` es el que vale: el `<meta>` no admite `frame-ancestors`.
-   El nonce sigue activo para lo que se renderiza por request (404 en el Worker, build node).
-   Un hook en `nuxt.config.ts` saca de cada página los headers que ya pone la regla `/*`: Cloudflare une con coma
-   los headers repetidos y un HSTS duplicado es inválido.
-4. **Rate limiting del bot.** El limitador en memoria de `nuxt-security` (20 requests/min por IP) queda activo
-   en los dos builds. En Workers es solo una defensa parcial, porque cada isolate cuenta por separado; el límite
-   fuerte es esta regla de Cloudflare. **No publicar en producción hasta crearla.** La regla requiere el dominio
-   propio en Cloudflare y no aplica a `*.workers.dev`.
-   Además, `/api/**` no envía headers CORS, así que otros sitios no pueden llamar al bot desde el navegador.
-   - Panel → dominio → **Security → WAF → Rate limiting rules → Create rule**.
-   - Nombre: `bot-rate-limit`.
-   - Expresión: `(http.request.uri.path eq "/api/bot" and http.request.method eq "POST")`
-   - Contar por: IP. Umbral: **5 requests cada 10 segundos** (el plan gratis solo permite períodos de 10 s;
-     equivale a ~20-30/min, parecido al límite local).
-   - Acción: **Block**, duración 10 segundos.
-5. **Caché del feed de GitHub**: en Workers la caché en memoria es por instancia; si hace falta, enlazar un KV.
-
-Si algo de esto no alcanza, el plan Workers Paid (USD 5/mes) sube el límite de CPU.
+1. **Prerender.** `/` y `/proyectos/<slug>` (la lista sale de `projects` en `data/portfolio.ts`) se generan en el
+   build y Vercel los sirve desde el CDN (`.vercel/output/static`). `/api/**` es dinámico (`prerender: false`) y
+   corre en una única función (`__fallback.func`), igual que cualquier URL desconocida (404 renderizado con nonce).
+   No es `nuxt generate`: el servidor sigue existiendo.
+2. **Headers de seguridad en páginas prerenderizadas.** `nuxt-security` con
+   `ssg: { hashScripts: true, meta: true, nitroHeaders: true, exportToPresets: true }`:
+   - En el prerender calcula el SHA-256 de cada script inline y usa el SRI de los externos → CSP por página.
+   - `exportToPresets` copia los headers de cada página a `routeRules`; el preset `vercel` de Nitro los escribe como
+     rutas `{ src, headers, continue: true }` en `.vercel/output/config.json`. Ese archivo es el que manda en Vercel
+     (el `<meta http-equiv>` del HTML queda de respaldo y no admite `frame-ancestors`).
+   - Resultado verificado: `^/$` y `^/proyectos/<slug>/?$` llevan CSP (con hashes y `frame-ancestors 'none'`),
+     HSTS, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy, Permissions-Policy, COOP, CORP y
+     `Origin-Agent-Cluster`. La regla global `^(?:/(.*))?$` pone HSTS, XFO, nosniff y Referrer-Policy en todo lo demás.
+   - Ojo (bug de Nitro 2.x): el prerenderer leía assets de `.output/public`; si había un build node viejo, servía ese
+     HTML y el config.json salía **sin CSP por página**. `nuxt.config.ts` lo corrige en el hook `prerender:config`.
+     Si cambiás algo de esto, verificá el config.json (ver "Probar en local").
+3. **Analytics y Speed Insights** (`@vercel/analytics`, `@vercel/speed-insights` como módulos de Nuxt). Son plugins
+   de cliente que crean un `<script src>` con `document.createElement` (no inyectan inline): lo permite
+   `'strict-dynamic'` porque lo crea el bundle de Nuxt, que ya está autorizado por nonce/hash/SRI. Cargan
+   `/_vercel/insights/script.js` y `/_vercel/speed-insights/script.js` y envían a `/_vercel/...` (mismo origen:
+   `connect-src 'self'` cubre los envíos; en `script-src` lo que autoriza la carga es `'strict-dynamic'`, ya que los
+   navegadores CSP3 ignoran `'self'` cuando está presente). En `npm run dev` cargan la versión debug desde
+   `va.vercel-scripts.com` y no envían datos. Fuera de Vercel (build node) el script da 404 y solo loguea un aviso.
+4. **Imágenes.** `@nuxt/image` con provider `vercel` en Vercel y `ipx` en local (`/_ipx`). Vercel solo acepta los
+   anchos de `images.sizes` (config.json), que salen de `image.screens` en `nuxt.config.ts`. Cada combinación
+   imagen + ancho + calidad cuenta como una transformación (5.000/mes): no sumar anchos sin necesidad.
+   **Estado actual:** el módulo queda listo, pero hoy todas las imágenes son SVG y van como `<img>` (Vercel no
+   optimiza SVG). Usar `<NuxtImg>` solo cuando lleguen fotos raster (retrato, capturas): recién ahí se consume cuota.
+5. **Rate limit de `/api/bot`.** Dos capas:
+   - `nuxt-security`: 20 req/min por IP, en memoria. En serverless es **best-effort**: cada instancia de la función
+     cuenta por separado y se pierde al reciclarse.
+   - **WAF de Vercel** (el límite real, ver abajo). **No publicar el dominio sin crear la regla.**
+   - Sin CORS en ninguna ruta: otros sitios no pueden llamar al bot desde el navegador.
+6. **Caché del feed de GitHub**: en memoria, por instancia. Si hiciera falta compartirla, usar un KV externo.
 
 ## Pasos
 
 ### 1. GitHub
-- [ ] Crear el repo `braian-portfolio` (definir público o privado).
-- [ ] `git remote add origin <url>` y `git push -u origin main`.
-- [ ] Proteger `main`: cambios por pull request, con el check de build en verde.
-- [x] GitHub Actions: `.github/workflows/ci.yml` corre `npm ci && npm run build:cf` (Node 22) en cada push a `main` y en cada PR. No despliega.
-- [ ] Al proteger `main`, marcar como requerido el check `CI / build`.
+- [ ] Repo privado `braian-portfolio`; `git remote add origin <url>` y `git push -u origin main`.
+- [x] `.github/workflows/ci.yml`: `npm ci` → `npm run typecheck` → `npm run build:vercel` (Node 22) en cada push a
+  `main` y en cada PR. Permisos `contents: read`, no despliega.
+- [ ] Proteger `main`: cambios por PR con el check `CI / build` requerido.
 
-### 2. Dominio `.dev`
-- [ ] Elegir nombre (ideas: `braianbenitez.dev`, `braian-benitez.dev`, `bdbenitez.dev`) y verificar disponibilidad.
-- [ ] Comprar en Cloudflare Registrar (usa los nameservers de Cloudflare). Alternativa: Porkbun (~USD 8,75 el primer año, ~12,87 la renovación).
-- [ ] `.dev` exige HTTPS en todos los navegadores (está en la lista de precarga HSTS): Cloudflare lo resuelve con su certificado.
+### 2. Importar el repo en Vercel
+- [ ] vercel.com → **Add New… → Project → Import Git Repository** → conectar GitHub. Al instalar la app de Vercel
+  en GitHub elegir **Only select repositories** → `braian-portfolio` (acceso mínimo al repo privado).
+- [ ] Framework Preset: **Nuxt.js** (detectado). Build command, output e install: dejar los valores por defecto
+  (`nuxt build`; Vercel pone el preset solo). Root directory: `/`.
+- [ ] Settings → General → Node.js Version: **22.x** (igual que el CI).
+- [ ] Settings → Git: Production Branch `main`. Cada PR genera una preview.
+- [ ] Settings → Deployment Protection: dejar **Vercel Authentication** activado para previews.
+- [ ] Analytics y Speed Insights: pestaña de cada uno en el proyecto → **Enable** (sin esto `/_vercel/insights` da 404).
 
-### 3. Cloudflare Workers
-- [x] Preset de Nitro: `cloudflare_module` → `npm run build:cf` (usa `cross-env`, anda en Windows).
-- [x] `wrangler.jsonc` en la raíz: nombre `braian-portfolio`, `compatibility_date`, `nodejs_compat`, `vars`.
-  En el build Nitro le suma `main` y `assets` (binding `ASSETS`, carpeta `.output/public`) y escribe
-  `.output/server/wrangler.json`; `.wrangler/deploy/config.json` hace que `wrangler dev/deploy` en la raíz usen ese archivo.
-- [x] Scripts: `npm run preview:cf` (wrangler dev local, sin login, http://localhost:8787) y `npm run deploy:cf`
-  (wrangler deploy; pide `wrangler login`). Siempre después de `npm run build:cf`.
-- [ ] Conectar el repo con **Workers Builds**: panel de Cloudflare → **Workers & Pages → Create → Import a repository**
-  → elegir GitHub y el repo `braian-portfolio` (autoriza la app de Cloudflare en GitHub).
-  - Nombre del Worker: `braian-portfolio` (tiene que coincidir con `name` de `wrangler.jsonc`).
-  - Build command: `npm run build:cf` · Deploy command: `npx wrangler deploy` · Directorio raíz: `/`.
-  - Rama de producción: `main`. Activar **builds para ramas que no son de producción**: cada PR genera una
-    preview con `npx wrangler versions upload` (es el comando por defecto).
-  - Variable de build `NODE_VERSION=22` si el build toma otra versión.
-- [ ] Variables de entorno (en runtime, el Worker las lee como `process.env`):
-  - `NUXT_PUBLIC_GITHUB_USER`: variable común, ya declarada en `wrangler.jsonc` → `vars` (cambiá el valor ahí).
-  - `NUXT_GITHUB_TOKEN` (opcional, token fine-grained de solo lectura): **secreto**, nunca en el repo.
-    Panel → Worker → Settings → Variables and Secrets → Add → tipo *Secret*, o `npx wrangler secret put NUXT_GITHUB_TOKEN`.
-  - Local: copiar `.env.example` a `.env` para `npm run dev`. En `npm run preview:cf` se usan los `vars` de `wrangler.jsonc`.
-- [ ] Asociar el dominio `.dev` al Worker (Custom Domain).
+### 3. Variables de entorno (Settings → Environment Variables)
+- `NUXT_PUBLIC_GITHUB_USER` = `BraianProgramaSistemas` (público; Production + Preview).
+- `NUXT_GITHUB_TOKEN` (opcional): token fine-grained de **solo lectura**, sin acceso a repos privados. Marcarlo
+  **Sensitive**. Solo existe en Vercel: nunca en el repo ni en `.env` commiteado.
+- Local: copiar `.env.example` a `.env` para `npm run dev`.
 
-### 4. Sello de auditoría propia
-- [ ] Regla de rate limiting para `/api/bot` (los valores exactos están en "El riesgo de los 10 ms", punto 4).
-- [ ] Pasar el sitio por securityheaders.com y Mozilla Observatory; objetivo: A+.
-- [ ] Enviar el dominio a hstspreload.org (opcional; `.dev` ya está precargado como TLD).
+### 4. Regla WAF de rate limiting (Hobby: 1 regla por proyecto)
+Proyecto → **Firewall → Configure → New Rule**:
+- Nombre: `bot-rate-limit`.
+- If: **Request Path** `equals` `/api/bot` (opcional: AND **Method** `equals` `POST`).
+- Then: **Rate Limit** → algoritmo **Fixed Window**, ventana **60 s**, **10 requests**, clave **IP**.
+- Acción al exceder: **Too Many Requests (429)**.
+- Guardar y **Publish**. Probar desde una IP: el request 11 dentro del minuto debe dar 429.
+
+### 5. Dominio `.dev` (lo compra el usuario afuera, por ejemplo en Cloudflare Registrar)
+- Precio del `.dev` comprado en Vercel: TODO (no confirmado). Comprado en Cloudflare Registrar va al costo.
+- [ ] Vercel → Project → Settings → **Domains → Add** → `tudominio.dev` y `www.tudominio.dev`
+  (elegir cuál redirige al otro; recomendado: apex principal, `www` → 308 al apex).
+- [ ] Vercel muestra los registros a crear. En Cloudflare (Registrar obliga a usar su DNS) → DNS → Records:
+  - apex: registro **A** al valor que indica Vercel (hoy suele ser `76.76.21.21`).
+  - `www`: **CNAME** al valor que indica Vercel (p. ej. `cname.vercel-dns.com` o uno propio del proyecto).
+  - Proxy status: **DNS only** (nube gris). Con el proxy naranja Vercel no puede emitir el certificado y se
+    duplican caché/WAF.
+- [ ] Esperar "Valid Configuration" en Vercel; el certificado lo emite Vercel.
+- `.dev` está en la lista de precarga HSTS de los navegadores: siempre HTTPS, nunca hay HTTP plano.
+
+### 6. Checklist post-deploy
+- [ ] `curl -sI https://tudominio.dev/` y `curl -sI https://tudominio.dev/proyectos/<slug>`: CSP con hashes y
+  `frame-ancestors 'none'`, **un solo** `strict-transport-security`, `x-frame-options: DENY`, `nosniff`,
+  `referrer-policy`, `permissions-policy`.
+- [ ] Consola del navegador en `/` y en un proyecto: sin violaciones de CSP; carga de
+  `/_vercel/insights/script.js` y `/_vercel/speed-insights/script.js` en 200.
+- [ ] `POST /api/bot` con `{"message":"hi"}` → 200; con `{"message":""}` → 400; ráfaga de 11+ en un minuto → 429.
+- [ ] `GET /api/github` responde (con o sin token).
+- [ ] Una URL inexistente → 404 renderizado, con CSP.
+- [ ] securityheaders.com y Mozilla Observatory: objetivo A+.
+- [ ] Panel → Usage: revisar transferencia, invocaciones, transformaciones de imagen y eventos la primera semana.
+- [ ] (Opcional) Enviar el dominio a hstspreload.org.
+
+## Probar en local
+
+```bash
+npm run build:vercel              # genera .vercel/output (no despliega)
+node -e "const c=require('./.vercel/output/config.json');for(const r of c.routes)if(r.headers&&r.headers['content-security-policy'])console.log(r.src)"
+npm run build && PORT=3005 node .output/server/index.mjs   # build node, headers reales con curl
+```
+
+`npx vercel deploy --prebuilt` existe, pero el deploy lo hace la integración de Git: no hace falta la CLI.
 
 ## Fuentes
-- Workers, precios y límites: https://developers.cloudflare.com/workers/platform/pricing/
-- Cloudflare recomienda Workers para full-stack: https://developers.cloudflare.com/pages/
-- Registrar y nameservers: https://developers.cloudflare.com/registrar/faq/
-- `.dev` en Cloudflare: https://www.cloudflare.com/application-services/products/registrar/buy-dev-domains/
-- Porkbun `.dev`: https://porkbun.com/products/domains/dev
-- Vercel Hobby: https://vercel.com/docs/plans/hobby
+- Nuxt en Vercel: https://vercel.com/docs/frameworks/full-stack/nuxt
+- Plan Hobby y límites: https://vercel.com/docs/plans/hobby · https://vercel.com/docs/limits
+- Build Output API (`config.json`, `images`): https://vercel.com/docs/build-output-api/v3/configuration
+- Web Analytics: https://vercel.com/docs/analytics/quickstart · Speed Insights: https://vercel.com/docs/speed-insights/quickstart
+- WAF Rate Limiting: https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting
+- Dominios: https://vercel.com/docs/domains/working-with-domains/add-a-domain
+- Preset de Nitro: https://nitro.build/deploy/providers/vercel
+- `@nuxt/image` + Vercel: https://image.nuxt.com/providers/vercel
 - HSTS en `.dev`: https://security.googleblog.com/2017/09/broadening-hsts-to-secure-more-of-web.html
-- Presets de Nitro para Cloudflare: https://nitro.build/deploy/providers/cloudflare
